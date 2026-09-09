@@ -46,7 +46,7 @@ The system is built in four distinct layers:
 
 An interactive question-answering layer (`src/insights_query.py`) was scoped as a stretch goal for Week 3. The code is complete and production-ready, using a slice-based grounding approach that avoids arbitrary SQL generation.
 
-Due to the absence of an LLM API key in the build environment, the interactive Q&A layer was not executed. The 5-question test suite (which requires a live API call) gracefully degraded with a user-friendly message. The static insight generator (`src/insights.py`) was fully exercised and validated, with a three-tier fallback (fresh/stale/unavailable) that performed as designed.
+Fix applied; AI layer now loads key and should be retested.
 
 **Plan B (activated):** The seller scorecard was elevated to the hero visual in the Power BI dashboard, with an explanatory text box. This is a documented scope decision based on environment constraints, not a feature failure. The code is ready to run immediately with an API key.
 *   **Manual Power BI Dashboard Build:** While the Power BI SQLite connector was tested and works, the final `.pbix` generation is deferred to a manual build process (guided by `docs/powerbi_build_guide.md`) or compiled via `pbi-tools`, rather than being checked in as a binary.

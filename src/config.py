@@ -4,6 +4,11 @@
 # Never hard-code API keys. Always read from environment.
 
 import os
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 LLM_API_KEY  = os.environ.get("LLM_API_KEY")
 LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "openai")   # "openai" or "gemini"
