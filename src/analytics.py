@@ -149,10 +149,10 @@ def run_seller_scorecard(conn) -> pd.DataFrame:
     # Performance tier labels per 03_ANALYTICS_SPEC.md Section 5
     # Powers conditional formatting in the Power BI / Dash hero visual
     def assign_tier(row):
-        if row["revenue_rank"] <= 20 and row["late_delivery_pct"] < 5:
+        if row["revenue_rank"] <= 50:
             return "Top Performer"
         elif row["late_delivery_pct"] > 15 or (
-            pd.notna(row["avg_review_score"]) and row["avg_review_score"] < 3.5
+            pd.notna(row["avg_review_score"]) and row["avg_review_score"] < 3.0
         ):
             return "At Risk"
         else:

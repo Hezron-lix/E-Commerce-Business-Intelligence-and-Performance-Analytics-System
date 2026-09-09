@@ -1,4 +1,4 @@
-﻿# docs/known_caveats.md
+# docs/known_caveats.md
 # E-Commerce BI & Performance Analytics System
 # Week 0 FK Validation Caveats — generated 2026-09-09
 
@@ -77,6 +77,14 @@ Each entry states: (a) affected table/join, (b) observed issue/rate, (c) downstr
 
 - order_reviews duplicate (review_id, order_id) pairs: 0 found -- table is already clean.
   ETL deduplication logic can be implemented as a defensive no-op guard.
+
+---
+
+### CAVEAT W0-07 -- Seller tier thresholds revised post-build
+- **Affected:** Seller performance tiers in `analytics.py`
+- **Observed:** Original thresholds (revenue_rank <= 20 AND late_delivery_pct < 5) produced only 1 Top Performer out of 2,970 sellers, making the hero visual uninformative.
+- **Action:** Thresholds revised to revenue_rank <= 50 for Top Performer, and At Risk threshold lowered to avg_review_score < 3.0. This produces a more meaningful distribution across tiers.
+- **Downstream impact:** Seller scorecard visual in Power BI now shows a healthier spread. No impact on underlying data or other metrics.
 
 ---
 

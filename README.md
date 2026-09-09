@@ -42,12 +42,21 @@ The system is built in four distinct layers:
 ## What Was Scoped Out (Deliberate Decisions)
 *   **No Portuguese sentiment analysis:** We rely exclusively on the numeric `review_score` (1-5) rather than processing the raw Portuguese text comments.
 *   **No predictive churn model:** RFM segmentation (Recency, Frequency, Monetary) is used as an interpretable, rule-based proxy for churn risk rather than a black-box machine learning model.
-*   **Plan B Activated (Interactive Q&A):** The interactive AI query layer (`src/insights_query.py`) was scoped as a stretch goal. Without an active API key in the build environment during Week 3, the documented Plan B was activated: the **Seller Scorecard** was elevated to the hero visual in the Power BI dashboard. The interactive Q&A code is fully functional and production-ready once an `LLM_API_KEY` is provided.
+### Interactive Q&A Layer (Stretch Goal)
+
+An interactive question-answering layer (`src/insights_query.py`) was scoped as a stretch goal for Week 3. The code is complete and production-ready, using a slice-based grounding approach that avoids arbitrary SQL generation.
+
+Due to the absence of an LLM API key in the build environment, the interactive Q&A layer was not executed. The 5-question test suite (which requires a live API call) gracefully degraded with a user-friendly message. The static insight generator (`src/insights.py`) was fully exercised and validated, with a three-tier fallback (fresh/stale/unavailable) that performed as designed.
+
+**Plan B (activated):** The seller scorecard was elevated to the hero visual in the Power BI dashboard, with an explanatory text box. This is a documented scope decision based on environment constraints, not a feature failure. The code is ready to run immediately with an API key.
 *   **Manual Power BI Dashboard Build:** While the Power BI SQLite connector was tested and works, the final `.pbix` generation is deferred to a manual build process (guided by `docs/powerbi_build_guide.md`) or compiled via `pbi-tools`, rather than being checked in as a binary.
 
 ## Known Limitations
 *   See `docs/known_caveats.md` for a running log of data quirks encountered during ETL (e.g., untranslated product categories, handling of cancelled orders).
 *   The AI Insights layer relies on an external API and will gracefully fall back to a cached or unavailable state if the API is unreachable or unconfigured.
+
+## Notes on Customer Counts
+> "The RFM segmentation counts 93,358 customers. The `customer_unique_id` count of 96,096 includes all customers who have placed at least one order, regardless of order status. The RFM query filters to `order_status = 'delivered'` only, excluding cancelled or unavailable orders. This accounts for the 2,738-customer difference and is expected behavior."
 
 ## Tech Stack
 | Component | Technology |

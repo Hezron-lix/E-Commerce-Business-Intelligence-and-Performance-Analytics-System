@@ -209,9 +209,9 @@ Alternative (if rule-based doesn't work): use **Format by → Rules**:
 4. Set Min = 1, Max = 5
 
 **Expected data highlights:**
-- **Top Performer:** 1 seller (revenue_rank ≤ 20, late_delivery_pct < 5%)
-- **At Risk:** 769 sellers (late_delivery_pct > 15% OR avg_review_score < 3.5)
-- **Standard:** 2,200 sellers
+- **Top Performer:** (revenue_rank ≤ 50)
+- **At Risk:** (late_delivery_pct > 15% OR avg_review_score < 3.0)
+- **Standard:** (everything else)
 - Top seller revenue: **R$226,987.93**
 
 ### Secondary Visual — Scatter Plot (Delivery vs Review)
