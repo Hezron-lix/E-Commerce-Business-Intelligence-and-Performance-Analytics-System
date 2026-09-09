@@ -6,6 +6,11 @@ An end-to-end business intelligence pipeline for the Olist Brazilian E-Commerce 
 ## What Makes This Different
 Rather than a standard exploratory data analysis, this project focuses on **actionable operational intelligence**. The hero feature is the **Seller Scorecard**, which tracks the impact of late deliveries on customer review scores, allowing the business to identify operationally weak sellers before they cause customer churn.
 
+### Seller Performance Tiers:
+- **Top Performers (revenue_rank ≤ 50):** The 50 highest-revenue sellers. These represent the marketplace's most valuable relationships and warrant proactive account management.
+- **At Risk (late_delivery_pct > 15 OR avg_review_score < 3.0):** Sellers with operational or quality issues that threaten marketplace reputation.
+- **Standard:** The remaining balance – healthy but not exceptional performance.
+
 ## Architecture
 The system is built in four distinct layers:
 1. **Layer 1: ETL & Database (`src/etl.py`)**: Loads, cleans, and structures raw CSVs into a relational `olist.db` (SQLite) with strict foreign key validation.
