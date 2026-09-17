@@ -3,3 +3,6 @@ scipy
 networkx
 matplotlib
 python-dotenv
+scikit-learn
+seaborn
+requests

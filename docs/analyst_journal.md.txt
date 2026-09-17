@@ -1,0 +1,9 @@
+# day 1
+
+i have no idea how to even put all 9 csv files in the same workbook in excel.
+(looks like i didn't have to lol)
+
+# day 2
+
+i noted down and looked up all the column names of all the tables. and looks like there's been a slight change of plans and the project is finally decided. ig. 
+

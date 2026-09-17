@@ -1,7 +1,7 @@
 # E-Commerce BI & Performance Analytics System
 
 ## Overview
-An end-to-end business intelligence pipeline for the Olist Brazilian E-Commerce dataset. It processes 100k+ orders from raw CSVs into a SQLite data warehouse, extracts key analytical metrics (RFM segmentation, cohort retention, category trends), and surfaces a predictive seller scorecard and AI-generated insights to drive operational decisions.
+An end-to-end business intelligence pipeline for the Olist Brazilian E-Commerce dataset. It processes 100k+ orders from raw CSVs into a SQLite data warehouse, extracts key analytical metrics (RFM segmentation, cohort retention, category trends), trains a predictive ML model for churn risk, and surfaces a predictive seller scorecard and AI-generated insights via a polished PDF dashboard to drive operational decisions.
 
 ## What Makes This Different
 Rather than a standard exploratory data analysis, this project focuses on **actionable operational intelligence**. The hero feature is the **Seller Scorecard**, which tracks the impact of late deliveries on customer review scores, allowing the business to identify operationally weak sellers before they cause customer churn.
@@ -12,11 +12,12 @@ Rather than a standard exploratory data analysis, this project focuses on **acti
 - **Standard:** The remaining balance – healthy but not exceptional performance.
 
 ## Architecture
-The system is built in four distinct layers:
+The system is built in five distinct layers:
 1. **Layer 1: ETL & Database (`src/etl.py`)**: Loads, cleans, and structures raw CSVs into a relational `olist.db` (SQLite) with strict foreign key validation.
 2. **Layer 2: Core Analytics (`src/analytics.py`)**: Executes complex SQL queries (RFM, cohorts, delivery performance) and outputs validated, flat CSVs for downstream consumption.
-3. **Layer 3: AI Insights (`src/insights.py` & `src/insights_query.py`)**: Generates automated, grounded observations and recommendations using LLMs (OpenAI/Gemini), with a robust fallback caching system.
-4. **Layer 4: Presentation (`docs/powerbi_build_guide.md`)**: A detailed build guide for a 5-page Power BI dashboard, and a `pbi-tools` script for automated compilation.
+3. **Layer 3: Lightweight ML (`src/ml_model.py`)**: Trains a Logistic Regression model to predict customer churn based on RFM features, proving true AI/DS capability.
+4. **Layer 4: AI Insights (`src/insights.py` & `src/insights_query.py`)**: Generates automated, grounded observations and recommendations using Google Gemini Free Tier, with a robust fallback caching system. An interactive Q&A layer uses TF-IDF local retrieval as a zero-cost fallback.
+5. **Layer 5: Presentation (`src/generate_report.py`)**: Automatically generates a multi-page PDF dashboard from the metrics. (A Power BI build guide is also available in `docs/powerbi_build_guide.md`).
 
 ## Setup
 
@@ -28,7 +29,7 @@ The system is built in four distinct layers:
 
 2. **Install dependencies:**
    ```bash
-   pip install pandas networkx matplotlib scipy
+   pip install pandas networkx matplotlib scipy scikit-learn seaborn requests
    ```
    *(Note: pbi-tools is required if you want to use the automated dashboard compiler in Track 3. Install via `winget install pbi-tools` or `choco install pbi-tools`)*
 
@@ -46,15 +47,11 @@ The system is built in four distinct layers:
 
 ## What Was Scoped Out (Deliberate Decisions)
 *   **No Portuguese sentiment analysis:** We rely exclusively on the numeric `review_score` (1-5) rather than processing the raw Portuguese text comments.
-*   **No predictive churn model:** RFM segmentation (Recency, Frequency, Monetary) is used as an interpretable, rule-based proxy for churn risk rather than a black-box machine learning model.
-### Interactive Q&A Layer (Stretch Goal)
+*   **Manual Power BI Dashboard Build:** While the Power BI SQLite connector was tested and works, the final dashboard presentation defaults to an automated PDF generated via Python (`generate_report.py`). A manual build process is guided by `docs/powerbi_build_guide.md` if Power BI is specifically required.
 
-An interactive question-answering layer (`src/insights_query.py`) was scoped as a stretch goal for Week 3. The code is complete and production-ready, using a slice-based grounding approach that avoids arbitrary SQL generation.
+### Interactive Q&A Layer (TF-IDF Fallback)
 
-Fix applied; AI layer now loads key and should be retested.
-
-**Plan B (activated):** The seller scorecard was elevated to the hero visual in the Power BI dashboard, with an explanatory text box. This is a documented scope decision based on environment constraints, not a feature failure. The code is ready to run immediately with an API key.
-*   **Manual Power BI Dashboard Build:** While the Power BI SQLite connector was tested and works, the final `.pbix` generation is deferred to a manual build process (guided by `docs/powerbi_build_guide.md`) or compiled via `pbi-tools`, rather than being checked in as a binary.
+An interactive question-answering layer (`src/insights_query.py`) uses a slice-based grounding approach that avoids arbitrary SQL generation. It has been enhanced with a zero-cost TF-IDF local retrieval fallback that ensures it always returns a relevant answer even if the API key is missing or the LLM is down.
 
 ## Known Limitations
 *   See `docs/known_caveats.md` for a running log of data quirks encountered during ETL (e.g., untranslated product categories, handling of cancelled orders).
@@ -69,8 +66,9 @@ Fix applied; AI layer now loads key and should be retested.
 | **Language** | Python 3.x |
 | **Database** | SQLite3 |
 | **Data Processing** | Pandas, Scipy |
-| **AI Integration** | `urllib` (no heavy SDKs), OpenAI/Gemini |
-| **Visualization** | Power BI (via CSV / `pbi-tools`) |
+| **Machine Learning** | Scikit-learn (Logistic Regression, TF-IDF) |
+| **AI Integration** | `requests`, Google Gemini (Free Tier) |
+| **Visualization** | Matplotlib, Seaborn (PDF Generation) |
 
 ## Project Structure
 ```text

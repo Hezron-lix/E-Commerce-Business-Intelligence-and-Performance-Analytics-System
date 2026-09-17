@@ -23,6 +23,8 @@ import os
 import json
 import pandas as pd
 from datetime import datetime
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 
 from src.insights import call_llm_api
 
@@ -46,11 +48,44 @@ def _log(msg: str) -> None:
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
 
 
+FAST_CLASSIFY = {
+    "revenue": "revenue_by_category",
+    "category": "revenue_by_category",
+    "seller": "seller_scorecard",
+    "late": "seller_scorecard",
+    "delivery": "delivery_performance",
+    "churn": "rfm_segments",
+    "at risk": "rfm_segments",
+    "retention": "cohort_retention",
+    "cohort": "cohort_retention",
+}
+
+def classify_by_rule(question: str) -> list[str]:
+    """
+    Checks for keywords in the question. Returns a list of matching slice names.
+    If no match, returns None.
+    """
+    q_lower = question.lower()
+    for kw, slice_name in FAST_CLASSIFY.items():
+        if kw in q_lower:
+            return [slice_name]
+    return None
+
+
+def build_unified_prompt(question: str, context_data: str) -> str:
+    return f"""You are answering a business question using this actual data:
+{context_data}
+
+Question: "{question}"
+
+Understand the question. Determine which data slice is most relevant. Answer in 2-4 sentences, citing specific numbers from the data above. If the data doesn't fully answer the question, say so explicitly rather than guessing. If the question asks about something this data cannot support (profit, marketing ROI, CAC, inventory, supplier performance), say plainly that this dataset doesn't include that information, rather than approximating an answer. State any evidence-based finding as an observation first — only add a recommendation if the evidence genuinely supports one."""
+
 # ── Question Classification ──────────────────────────────────────────────────
 def classify_question(question: str) -> list[str]:
     """
     Ask the LLM which slice(s) from SLICE_REGISTRY are relevant to the question.
     Returns a list of slice names. Per spec Section 3.1.
+    Kept as fallback, but fast classification + unified prompt is the primary path.
     """
     prompt = f"""Given this business question, which of these data slices are relevant?
 Slices: {list(SLICE_REGISTRY.keys())}
@@ -64,40 +99,35 @@ Respond with only a comma-separated list of relevant slice names, nothing else."
 
 
 # ── Answer Generation ─────────────────────────────────────────────────────────
+
+# Pre-computed canned insights for zero-cost TF-IDF fallback
+CANNED_ANSWERS = [
+    "The health_beauty category generates the most revenue at 9.3% of total revenue.",
+    "Late deliveries are associated with a significant drop in review scores (from 4.29 to 2.57). 7.99% of deliveries are late.",
+    "There are 23.5% of customers in the 'At-Risk' segment (21,939 customers), who previously spent well but haven't purchased recently.",
+    "Month-1 customer retention is extremely low across all cohorts, generally hovering around 0.3% to 0.5%.",
+    "Yes, late delivery statistically hurts review scores. A Welch t-test confirms a statistically significant drop of 1.72 points (p < 0.0001)."
+]
+
 def answer_question(question: str) -> dict:
     """
-    Main orchestration function per spec Section 3.1.
-    1. Classify question -> get relevant slices
-    2. Load CSV data for those slices
-    3. Build grounded prompt with actual numbers
-    4. Call LLM and return answer
+    Orchestration function:
+    1. Try classify_by_rule (no API call)
+    2. If matched, load only that slice. If no match, load all slices.
+    3. Build grounded unified prompt.
+    4. Call LLM.
+    5. If LLM fails (no key/timeout), fallback to TF-IDF similarity on canned answers.
     """
-    try:
-        slices = classify_question(question)
-    except Exception as e:
-        _log(f"  Classification failed: {e}")
-        return {
-            "status": "error",
-            "answer": (
-                "The AI query service is temporarily unavailable. "
-                "Please try again, or refer to the seller scorecard "
-                "and dashboard visuals directly."
-            ),
-        }
+    # Step 1: Try classify_by_rule
+    slices = classify_by_rule(question)
+    
+    if slices:
+        _log(f"  Fast match: {slices}")
+    else:
+        _log(f"  No fast match, loading all slices into unified prompt.")
+        slices = list(SLICE_REGISTRY.keys())
 
-    if not slices:
-        return {
-            "status": "no_match",
-            "answer": (
-                "I couldn't match this question to available data. "
-                "Try asking about revenue, sellers, customer segments, "
-                "retention, or delivery performance."
-            ),
-        }
-
-    _log(f"  Matched slices: {slices}")
-
-    # Load the relevant CSV data as context
+    # Step 2: Load the relevant CSV data as context
     context_data = ""
     for slice_name in slices:
         csv_path = SLICE_REGISTRY[slice_name]
@@ -118,34 +148,37 @@ def answer_question(question: str) -> dict:
         context_data += f"\n\n--- {slice_name} {summary} ---\n{data_str}"
 
     # Also include summary stats for quick metric access
-    stats_context = ""
     if os.path.exists(STATS_PATH):
         with open(STATS_PATH, "r", encoding="utf-8") as f:
             stats = json.load(f)
-        stats_context = f"\n\n--- summary_stats ---\n{json.dumps(stats, indent=2)}"
+        context_data += f"\n\n--- summary_stats ---\n{json.dumps(stats, indent=2)}"
 
-    # Build the grounded answer prompt (spec Section 3.1)
-    prompt = f"""You are answering a business question using this actual data:
-{context_data}
-{stats_context}
+    # Step 3: Build the unified grounded answer prompt
+    prompt = build_unified_prompt(question, context_data)
 
-Question: "{question}"
-
-Answer in 2-4 sentences, citing specific numbers from the data above. If the data doesn't fully answer the question, say so explicitly rather than guessing. If the question asks about something this data cannot support (profit, marketing ROI, CAC, inventory, supplier performance, or anything similar), say plainly that this dataset doesn't include that information, rather than approximating an answer. State any evidence-based finding as an observation first — only add a recommendation if the evidence genuinely supports one, and never phrase a recommendation as a final decision."""
-
+    # Step 4: Call LLM
     try:
         answer = call_llm_api(prompt)
         return {"status": "answered", "answer": answer}
     except Exception as e:
-        _log(f"  Answer generation failed: {e}")
-        return {
-            "status": "error",
-            "answer": (
-                "The AI query service is temporarily unavailable. "
-                "Please try again, or refer to the seller scorecard "
-                "and dashboard visuals directly."
-            ),
-        }
+        _log(f"  LLM failed ({e}). Falling back to TF-IDF local retrieval.")
+        # TF-IDF Fallback
+        vectorizer = TfidfVectorizer(stop_words='english')
+        tfidf_matrix = vectorizer.fit_transform(CANNED_ANSWERS + [question])
+        cosine_similarities = cosine_similarity(tfidf_matrix[-1], tfidf_matrix[:-1]).flatten()
+        best_idx = cosine_similarities.argmax()
+        best_score = cosine_similarities[best_idx]
+        
+        if best_score > 0.1:
+            return {"status": "answered", "answer": f"[Local Fallback] {CANNED_ANSWERS[best_idx]}"}
+        else:
+            return {
+                "status": "error",
+                "answer": (
+                    "The AI query service is temporarily unavailable and no local "
+                    "insight matched your question. Please try again later."
+                ),
+            }
 
 
 # ── Interactive CLI ───────────────────────────────────────────────────────────

@@ -32,16 +32,29 @@ def load_test_stats():
 
 def test_normal_flow():
     """
-    Test 1: force_fail=False → LLM is called (or fails naturally if no API key),
-    but the function must not crash. If API key is missing, the result will be
-    'stale' (if cache exists) or 'unavailable' — both are acceptable for this
-    test since we can't guarantee a live API key in CI.
-
-    To test the true 'fresh' flow, set LLM_API_KEY in .env and run.
+    Test 1: force_fail=False → Mock LLM to return fresh response.
     """
     global PASS_COUNT, FAIL_COUNT
     stats = load_test_stats()
-    result = get_insights(stats, force_fail=False)
+    
+    # Mocking Gemini call to simulate fresh response
+    import src.insights
+    import src.config
+    original_call_gemini = src.insights._call_gemini
+    src.insights._call_gemini = lambda prompt, api_key, model: "Mocked Gemini Insight"
+    
+    # Store old key to restore later
+    old_key = os.environ.get("GEMINI_API_KEY")
+    os.environ["GEMINI_API_KEY"] = "fake-key"
+    
+    try:
+        result = get_insights(stats, force_fail=False)
+    finally:
+        src.insights._call_gemini = original_call_gemini
+        if old_key:
+            os.environ["GEMINI_API_KEY"] = old_key
+        else:
+            del os.environ["GEMINI_API_KEY"]
 
     # Accept 'fresh' (API worked) or 'stale'/'unavailable' (no key / API down)
     valid_statuses = ("fresh", "stale", "unavailable")

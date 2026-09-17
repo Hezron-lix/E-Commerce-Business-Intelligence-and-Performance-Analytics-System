@@ -1,0 +1,51 @@
+Table: CUSTOMERS
+
+customer id, customer unique id, zip code, city, state 
+
+------------------------------------------------------------------------------------------
+
+Table: ORDERS
+
+order id, customer id, order status, order purchase timestamp, approved by seller time, delivered to carrier date, delivery date, estimated delivery date
+
+------------------------------------------------------------------------------------------
+
+Table: ORDER ITEMS
+
+order id, order item id, product id, seller id, shipping limit date, price, freight value
+
+------------------------------------------------------------------------------------------
+
+Table: SELLERS
+
+seller id, seller zipcode, city,state
+
+------------------------------------------------------------------------------------------
+
+Table: PRODUCTS
+
+product id, category name, product name length, product desc length, prod photos qty, prod weight in g, length in cm, heigh in cm, width in cm
+
+------------------------------------------------------------------------------------------
+
+Table: ORDER PAYMENTS
+
+order id, payment sequential, payment type, payment installments, payment value
+
+------------------------------------------------------------------------------------------
+
+Table: ORDER REVIEWS
+
+review id, order id, review score, comment title, comment message, creation date, answer timestamp
+
+------------------------------------------------------------------------------------------
+
+Table: CATEGORY TRANSLATION
+
+product category name, in English
+
+------------------------------------------------------------------------------------------
+
+Table: GEOLOCATION
+
+

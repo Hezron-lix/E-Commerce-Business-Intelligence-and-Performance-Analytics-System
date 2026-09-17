@@ -76,15 +76,36 @@ def call_llm_api(prompt: str) -> str:
     Wraps the actual provider call (OpenAI or Gemini per config.py).
     Raises on timeout, rate limit, or API error — do not swallow errors here.
     """
-    from src.config import LLM_PROVIDER, LLM_MODEL, require_api_key
-    api_key = require_api_key()
-
-    if LLM_PROVIDER == "openai":
-        return _call_openai(prompt, api_key, LLM_MODEL)
-    elif LLM_PROVIDER == "gemini":
+    from src.config import LLM_PROVIDER, LLM_MODEL, get_next_key, get_gemini_api_key
+    
+    if LLM_PROVIDER == "gemini":
+        api_key = get_gemini_api_key()
+        if not api_key:
+            raise EnvironmentError("GEMINI_API_KEY is not set.")
+        _log(f"Using Gemini API key ending in ...{api_key[-4:]} for LLM call.")
         return _call_gemini(prompt, api_key, LLM_MODEL)
-    else:
-        raise ValueError(f"Unsupported LLM_PROVIDER: {LLM_PROVIDER}. Use 'openai' or 'gemini'.")
+
+    attempts = 4
+    last_error = None
+    for attempt in range(attempts):
+        api_key = get_next_key()
+        _log(f"Using API key ending in ...{api_key[-4:]} for LLM call.")
+        
+        try:
+            if LLM_PROVIDER == "openai":
+                return _call_openai(prompt, api_key, LLM_MODEL)
+            else:
+                raise ValueError(f"Unsupported LLM_PROVIDER: {LLM_PROVIDER}. Use 'openai' or 'gemini'.")
+        except RuntimeError as e:
+            last_error = e
+            error_str = str(e).lower()
+            if "429" in error_str or "resource_exhausted" in error_str or "timed out" in error_str or "503" in error_str or "unavailable" in error_str:
+                _log(f"Rate limit or timeout hit. Rotating key... (attempt {attempt+1}/{attempts})")
+                continue
+            else:
+                raise e
+    
+    raise last_error
 
 
 def _call_openai(prompt: str, api_key: str, model: str) -> str:
@@ -124,35 +145,26 @@ def _call_openai(prompt: str, api_key: str, model: str) -> str:
 
 
 def _call_gemini(prompt: str, api_key: str, model: str) -> str:
-    """Call Google Gemini generateContent API. Raises on any HTTP or API error."""
-    import urllib.request
-    import urllib.error
+    """Call Google Gemini generateContent API using requests. Raises on any HTTP or API error."""
+    import requests
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    payload = json.dumps({
+    payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.3,
             "maxOutputTokens": 1000,
-        },
-    }).encode("utf-8")
-
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+        }
+    }
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-            return body["candidates"][0]["content"]["parts"][0]["text"].strip()
-    except urllib.error.HTTPError as e:
-        error_body = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Gemini API HTTP {e.code}: {error_body}") from e
-    except urllib.error.URLError as e:
-        raise RuntimeError(f"Gemini API connection error: {e.reason}") from e
+        resp = requests.post(url, json=payload, timeout=30)
+        resp.raise_for_status()
+        body = resp.json()
+        return body["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except requests.exceptions.RequestException as e:
+        error_body = getattr(e.response, "text", str(e)) if hasattr(e, "response") else str(e)
+        raise RuntimeError(f"Gemini API error: {error_body}") from e
 
 
 # ── 2.2 Fallback & Caching Logic ─────────────────────────────────────────────

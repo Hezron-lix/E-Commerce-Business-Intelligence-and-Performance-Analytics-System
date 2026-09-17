@@ -10,20 +10,43 @@ try:
 except ImportError:
     pass
 
-LLM_API_KEY  = os.environ.get("LLM_API_KEY")
-LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "openai")   # "openai" or "gemini"
-LLM_MODEL    = os.environ.get("LLM_MODEL",    "gpt-4o-mini")  # keep cheap — 1-2 calls per run
+# Read single key for backwards compatibility, or multi-keys
+_legacy_key = os.environ.get("LLM_API_KEY", "")
+_multi_keys = os.environ.get("LLM_API_KEYS", "")
+_gemini_key = os.environ.get("GEMINI_API_KEY", "")
 
+if _multi_keys:
+    LLM_API_KEYS = [k.strip() for k in _multi_keys.split(",") if k.strip()]
+elif _legacy_key:
+    LLM_API_KEYS = [_legacy_key.strip()]
+else:
+    LLM_API_KEYS = []
 
-def require_api_key() -> str:
+LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "gemini")   # "openai" or "gemini"
+LLM_MODEL    = os.environ.get("LLM_MODEL",    "gemini-1.5-flash")  # keep cheap — 1-2 calls per run
+
+_key_index = 0
+
+def get_next_key() -> str:
     """
-    Returns the API key or raises EnvironmentError with setup instructions.
-    Called by insights.py at call time, not at import time, so that test_fallback.py
-    can import modules without needing a real key.
+    Returns the next API key in the rotation, or raises EnvironmentError with setup instructions.
     """
-    if not LLM_API_KEY:
+    global _key_index
+    if not LLM_API_KEYS:
         raise EnvironmentError(
-            "LLM_API_KEY not set. Copy .env.example to .env and add your key, "
+            "LLM_API_KEYS not set. Copy .env.example to .env and add your key(s), "
             "or export it as an environment variable. Never hard-code API keys."
         )
-    return LLM_API_KEY
+    key = LLM_API_KEYS[_key_index % len(LLM_API_KEYS)]
+    _key_index += 1
+    return key
+
+def get_gemini_api_key() -> str:
+    """
+    Returns the Gemini API key from environment variables.
+    """
+    if _gemini_key:
+        return _gemini_key.strip()
+    if LLM_API_KEYS:
+        return LLM_API_KEYS[0]
+    return ""
