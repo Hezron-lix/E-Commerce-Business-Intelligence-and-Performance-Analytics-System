@@ -173,7 +173,8 @@ def _call_gemini(prompt: str, api_key: str, model: str) -> str:
         resp = requests.post(url, json=payload, timeout=60)
         resp.raise_for_status()
         body = resp.json()
-        return body["candidates"][0]["content"]["parts"][0]["text"].strip()
+        parts = body["candidates"][0]["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
     except requests.exceptions.RequestException as e:
         error_body = getattr(e.response, "text", str(e)) if hasattr(e, "response") else str(e)
         raise RuntimeError(f"Gemini API error: {error_body}") from e
