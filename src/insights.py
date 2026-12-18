@@ -24,6 +24,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 import os
 import json
+import time
 from datetime import datetime
 
 ROOT_DIR    = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -76,35 +77,46 @@ def call_llm_api(prompt: str) -> str:
     Wraps the actual provider call (OpenAI or Gemini per config.py).
     Raises on timeout, rate limit, or API error — do not swallow errors here.
     """
-    from src.config import LLM_PROVIDER, LLM_MODEL, get_next_key, get_gemini_api_key
-    
-    if LLM_PROVIDER == "gemini":
-        api_key = get_gemini_api_key()
-        if not api_key:
-            raise EnvironmentError("GEMINI_API_KEY is not set.")
-        _log(f"Using Gemini API key ending in ...{api_key[-4:]} for LLM call.")
-        return _call_gemini(prompt, api_key, LLM_MODEL)
+    from src.config import LLM_PROVIDER, LLM_MODEL, LLM_API_KEYS, get_next_key, get_gemini_api_key
 
-    attempts = 4
+    attempts = 3
     last_error = None
     for attempt in range(attempts):
-        api_key = get_next_key()
-        _log(f"Using API key ending in ...{api_key[-4:]} for LLM call.")
-        
+        if LLM_PROVIDER == "gemini" and not LLM_API_KEYS:
+            api_key = get_gemini_api_key()
+            if not api_key:
+                raise EnvironmentError("GEMINI_API_KEY is not set.")
+        else:
+            api_key = get_next_key()
+
+        _log(f"Using {LLM_PROVIDER} ({LLM_MODEL}) key ending in ...{api_key[-4:]} (attempt {attempt+1}/{attempts}).")
+
         try:
-            if LLM_PROVIDER == "openai":
+            if LLM_PROVIDER == "gemini":
+                return _call_gemini(prompt, api_key, LLM_MODEL)
+            elif LLM_PROVIDER == "openai":
                 return _call_openai(prompt, api_key, LLM_MODEL)
             else:
                 raise ValueError(f"Unsupported LLM_PROVIDER: {LLM_PROVIDER}. Use 'openai' or 'gemini'.")
         except RuntimeError as e:
             last_error = e
             error_str = str(e).lower()
-            if "429" in error_str or "resource_exhausted" in error_str or "timed out" in error_str or "503" in error_str or "unavailable" in error_str:
-                _log(f"Rate limit or timeout hit. Rotating key... (attempt {attempt+1}/{attempts})")
+            retryable = (
+                "429" in error_str
+                or "resource_exhausted" in error_str
+                or "timed out" in error_str
+                or "readtimeout" in error_str
+                or "connectionerror" in error_str
+                or "connection error" in error_str
+                or "503" in error_str
+                or "unavailable" in error_str
+            )
+            if retryable and attempt + 1 < attempts:
+                _log(f"Transient API error hit. Retrying in 2s... (attempt {attempt+1}/{attempts})")
+                time.sleep(2)
                 continue
-            else:
-                raise e
-    
+            raise e
+
     raise last_error
 
 
@@ -134,7 +146,7 @@ def _call_openai(prompt: str, api_key: str, model: str) -> str:
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=60) as resp:
             body = json.loads(resp.read().decode("utf-8"))
             return body["choices"][0]["message"]["content"].strip()
     except urllib.error.HTTPError as e:
@@ -153,12 +165,12 @@ def _call_gemini(prompt: str, api_key: str, model: str) -> str:
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
             "temperature": 0.3,
-            "maxOutputTokens": 1000,
+            "maxOutputTokens": 4096,
         }
     }
 
     try:
-        resp = requests.post(url, json=payload, timeout=30)
+        resp = requests.post(url, json=payload, timeout=60)
         resp.raise_for_status()
         body = resp.json()
         return body["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -257,6 +269,11 @@ def run() -> dict:
         stats = json.load(f)
 
     _log(f"Loaded summary_stats.json (generated_at: {stats.get('generated_at', 'unknown')})")
+
+    from src.config import LLM_PROVIDER, LLM_MODEL
+    _log(f"Configured LLM: provider={LLM_PROVIDER}, model={LLM_MODEL}")
+    if LLM_PROVIDER == "gemini" and not str(LLM_MODEL).startswith("gemini-"):
+        _log(f"[WARNING] Unusual Gemini model name configured: {LLM_MODEL}")
 
     # Generate or fetch insights
     result = get_insights(stats)
