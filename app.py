@@ -1,0 +1,341 @@
+"""
+app.py
+Interactive Streamlit BI Dashboard for the E-Commerce BI & Performance Analytics System.
+Reads precomputed analytics artifacts directly from outputs/.
+"""
+
+import json
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import streamlit as st
+
+ROOT_DIR = Path(__file__).resolve().parent
+OUTPUTS_DIR = ROOT_DIR / "outputs"
+
+STATS_PATH = OUTPUTS_DIR / "summary_stats.json"
+RFM_PATH = OUTPUTS_DIR / "analytics_output_rfm.csv"
+CATEGORY_PATH = OUTPUTS_DIR / "analytics_output_category.csv"
+DELIVERY_PATH = OUTPUTS_DIR / "analytics_output_delivery.csv"
+SELLER_PATH = OUTPUTS_DIR / "analytics_output_seller.csv"
+INSIGHTS_PATH = OUTPUTS_DIR / "insights.json"
+
+TIER_ORDER = ["Top Performer", "Standard", "At Risk"]
+TIER_COLORS = {
+    "Top Performer": "#10B981",
+    "Standard": "#2563EB",
+    "At Risk": "#EF4444",
+}
+
+st.set_page_config(
+    page_title="E-Commerce BI & Performance Analytics",
+    page_icon="📊",
+    layout="wide",
+)
+
+
+@st.cache_data
+def load_json(path: Path) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+@st.cache_data
+def load_csv(path: Path) -> pd.DataFrame:
+    return pd.read_csv(path)
+
+
+def render_kpi_cards(stats: dict) -> None:
+    """Render Executive KPI cards from outputs/summary_stats.json."""
+    st.subheader("Executive Summary")
+    c1, c2, c3, c4, c5 = st.columns(5)
+
+    c1.metric(
+        label="Total Revenue",
+        value=f"R$ {stats['total_revenue'] / 1e6:,.2f}M",
+        help=f"Exact: R$ {stats['total_revenue']:,.2f}",
+    )
+    c2.metric(
+        label="Delivered Orders",
+        value=f"{stats['total_orders']:,}",
+        delta=f"Top: {stats['top_category']} ({stats['top_category_pct']:.1f}%)",
+        delta_color="off",
+    )
+    c3.metric(
+        label="Avg Review Score",
+        value=f"{stats['avg_review_score']:.2f} / 5.0",
+        delta=f"On-Time: {stats['on_time_review_avg']:.2f} vs Late: {stats['late_review_avg']:.2f}",
+        delta_color="off",
+    )
+    c4.metric(
+        label="Late Delivery Rate",
+        value=f"{stats['late_delivery_pct']:.2f}%",
+        delta=f"p = {stats['ttest_p_value']:.4f} (Welch t-test)",
+        delta_color="inverse",
+    )
+    c5.metric(
+        label="At-Risk Customers",
+        value=f"{stats['at_risk_pct']:.1f}%",
+        delta=stats.get("seller_tier_distribution", ""),
+        delta_color="off",
+    )
+
+
+def render_rfm_chart(rfm_df: pd.DataFrame) -> None:
+    """Render RFM customer segment distribution chart."""
+    seg_summary = (
+        rfm_df.groupby("segment", as_index=False)
+        .agg(
+            customers=("customer_unique_id", "count"),
+            avg_monetary=("monetary", "mean"),
+        )
+        .sort_values("customers", ascending=True)
+    )
+    total_customers = seg_summary["customers"].sum()
+    seg_summary["pct"] = (seg_summary["customers"] / total_customers) * 100
+
+    fig, ax = plt.subplots(figsize=(6.5, 4.2), dpi=150)
+    colors = ["#EF4444" if s in ("At-Risk", "Lost") else "#10B981" if s == "Champions" else "#2563EB" for s in seg_summary["segment"]]
+    bars = ax.barh(seg_summary["segment"], seg_summary["customers"], color=colors, height=0.6)
+
+    for bar, (_, row) in zip(bars, seg_summary.iterrows()):
+        ax.text(
+            bar.get_width() + total_customers * 0.01,
+            bar.get_y() + bar.get_height() / 2,
+            f"{int(row['customers']):,} ({row['pct']:.1f}%)",
+            va="center",
+            fontsize=8.5,
+            color="#1E293B",
+        )
+
+    ax.set_xlim(0, seg_summary["customers"].max() * 1.32)
+    ax.set_title(f"RFM Customer Segmentation ({total_customers:,} Delivered Buyers)", fontsize=11, fontweight="bold", pad=10)
+    ax.set_xlabel("Unique Customers")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="x", linestyle="--", alpha=0.4)
+    fig.tight_layout()
+    st.pyplot(fig, width="stretch")
+    plt.close(fig)
+
+
+def render_delivery_chart(delivery_df: pd.DataFrame, stats: dict) -> None:
+    """Render on-time vs late delivery review score gap chart."""
+    grouped = (
+        delivery_df.groupby("is_late", as_index=False)
+        .agg(
+            orders=("order_id", "count"),
+            avg_review=("review_score", "mean"),
+        )
+        .sort_values("is_late")
+    )
+    grouped["label"] = grouped["is_late"].map({0: "On-Time Delivery", 1: "Late Delivery"})
+
+    fig, ax = plt.subplots(figsize=(5.5, 4.2), dpi=150)
+    colors = ["#10B981" if v == 0 else "#EF4444" for v in grouped["is_late"]]
+    bars = ax.bar(grouped["label"], grouped["avg_review"], color=colors, width=0.48)
+
+    for bar, (_, row) in zip(bars, grouped.iterrows()):
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + 0.08,
+            f"{row['avg_review']:.2f} / 5.0\n({int(row['orders']):,} orders)",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            fontweight="bold",
+            color="#1E293B",
+        )
+
+    gap = stats["on_time_review_avg"] - stats["late_review_avg"]
+    ax.set_ylim(0, 5.2)
+    ax.set_ylabel("Average Review Score (1–5)")
+    ax.set_title(f"Delivery Impact on Reviews (-{gap:.2f} pts, p={stats['ttest_p_value']:.4f})", fontsize=11, fontweight="bold", pad=10)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="y", linestyle="--", alpha=0.4)
+    fig.tight_layout()
+    st.pyplot(fig, width="stretch")
+    plt.close(fig)
+
+
+def render_category_charts(category_df: pd.DataFrame) -> None:
+    """Render top product categories by revenue and monthly revenue trend."""
+    top_n = st.slider("Top Categories to Display", min_value=5, max_value=20, value=10, step=1)
+    cat_totals = (
+        category_df.groupby("category", as_index=False)
+        .agg(revenue=("revenue", "sum"), orders=("order_count", "sum"))
+        .sort_values("revenue", ascending=False)
+    )
+    top_cats = cat_totals.head(top_n).sort_values("revenue", ascending=True)
+
+    col_left, col_right = st.columns(2)
+    with col_left:
+        fig, ax = plt.subplots(figsize=(6.5, 4.4), dpi=150)
+        bars = ax.barh(top_cats["category"], top_cats["revenue"] / 1e6, color="#2563EB", height=0.62)
+        max_rev = (top_cats["revenue"] / 1e6).max()
+        for bar, (_, row) in zip(bars, top_cats.iterrows()):
+            ax.text(
+                bar.get_width() + max_rev * 0.015,
+                bar.get_y() + bar.get_height() / 2,
+                f"R$ {row['revenue'] / 1e6:.2f}M",
+                va="center",
+                fontsize=8,
+                color="#1E293B",
+            )
+        ax.set_xlim(0, max_rev * 1.25)
+        ax.set_title(f"Top {top_n} Categories by Revenue", fontsize=11, fontweight="bold", pad=10)
+        ax.set_xlabel("Revenue (R$ Millions)")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="x", linestyle="--", alpha=0.4)
+        fig.tight_layout()
+        st.pyplot(fig, width="stretch")
+        plt.close(fig)
+
+    with col_right:
+        top5_names = cat_totals.head(5)["category"].tolist()
+        trend_df = category_df[category_df["category"].isin(top5_names)].copy()
+        trend_df["month"] = pd.to_datetime(trend_df["month"])
+        pivot = (
+            trend_df.pivot_table(index="month", columns="category", values="revenue", aggfunc="sum")
+            .sort_index()
+        )
+
+        fig, ax = plt.subplots(figsize=(6.5, 4.4), dpi=150)
+        for col in pivot.columns:
+            ax.plot(pivot.index, pivot[col] / 1e3, marker="o", markersize=3, linewidth=1.8, label=col)
+        ax.set_title("Monthly Revenue Trend (Top 5 Categories)", fontsize=11, fontweight="bold", pad=10)
+        ax.set_ylabel("Revenue (R$ Thousands)")
+        ax.legend(fontsize=7.5, frameon=False, loc="upper left")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(True, linestyle="--", alpha=0.4)
+        fig.autofmt_xdate(rotation=30)
+        fig.tight_layout()
+        st.pyplot(fig, width="stretch")
+        plt.close(fig)
+
+
+def render_seller_scorecard(seller_df: pd.DataFrame) -> None:
+    """Render interactive Seller Scorecard table with tier filtering."""
+    st.subheader("Interactive Seller Scorecard")
+
+    filter_col1, filter_col2, filter_col3 = st.columns([2, 1.5, 1.5])
+    with filter_col1:
+        selected_tiers = st.multiselect(
+            "Filter by Performance Tier",
+            options=TIER_ORDER,
+            default=TIER_ORDER,
+        )
+    with filter_col2:
+        states = sorted(seller_df["seller_state"].dropna().unique().tolist())
+        selected_states = st.multiselect("Filter by State (optional)", options=states, default=[])
+    with filter_col3:
+        sort_by = st.selectbox(
+            "Sort By",
+            options=["revenue_rank", "total_revenue", "late_delivery_pct", "avg_review_score", "total_orders"],
+            index=0,
+        )
+
+    filtered = seller_df[seller_df["performance_tier"].isin(selected_tiers)].copy()
+    if selected_states:
+        filtered = filtered[filtered["seller_state"].isin(selected_states)]
+
+    ascending = sort_by == "revenue_rank"
+    filtered = filtered.sort_values(sort_by, ascending=ascending)
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Matching Sellers", f"{len(filtered):,}")
+    m2.metric("Filtered Revenue", f"R$ {filtered['total_revenue'].sum() / 1e6:,.2f}M")
+    avg_late = filtered["late_delivery_pct"].mean() if len(filtered) else 0.0
+    m3.metric("Mean Late Delivery %", f"{avg_late:.2f}%")
+
+    display_df = filtered[
+        [
+            "revenue_rank",
+            "seller_id",
+            "seller_state",
+            "performance_tier",
+            "total_orders",
+            "total_revenue",
+            "late_delivery_pct",
+            "avg_review_score",
+        ]
+    ].copy()
+
+    st.dataframe(
+        display_df,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "revenue_rank": st.column_config.NumberColumn("Rank", format="%d"),
+            "seller_id": st.column_config.TextColumn("Seller ID"),
+            "seller_state": st.column_config.TextColumn("State"),
+            "performance_tier": st.column_config.TextColumn("Tier"),
+            "total_orders": st.column_config.NumberColumn("Orders", format="%d"),
+            "total_revenue": st.column_config.NumberColumn("Revenue (R$)", format="R$ %.2f"),
+            "late_delivery_pct": st.column_config.NumberColumn("Late %", format="%.2f%%"),
+            "avg_review_score": st.column_config.NumberColumn("Avg Review", format="%.2f"),
+        },
+    )
+
+
+def render_insights_panel(insights_data: dict) -> None:
+    """Render read-only panel for outputs/insights.json."""
+    st.subheader("AI Executive Insights (Read-Only)")
+    status = insights_data.get("status", "unknown")
+    text = insights_data.get("insights", "No insights available.")
+
+    if status == "fresh":
+        st.success(f"Status: **{status.upper()}** — Loaded from `outputs/insights.json`")
+    elif status == "stale":
+        st.warning(f"Status: **{status.upper()}** — Showing last cached run from `outputs/insights.json`")
+    else:
+        st.error(f"Status: **{status.upper()}** — Cached or live insights unavailable in `outputs/insights.json`")
+
+    st.markdown(text)
+
+
+def main() -> None:
+    st.title("E-Commerce BI & Performance Analytics System")
+    st.caption("Olist Marketplace Operational Intelligence • Backed by `outputs/` analytical artifacts")
+
+    required = [STATS_PATH, RFM_PATH, CATEGORY_PATH, DELIVERY_PATH, SELLER_PATH, INSIGHTS_PATH]
+    missing = [str(p.relative_to(ROOT_DIR)) for p in required if not p.exists()]
+    if missing:
+        st.error(f"Missing required output files: {', '.join(missing)}. Run `python -m src.main` first.")
+        st.stop()
+
+    stats = load_json(STATS_PATH)
+    rfm_df = load_csv(RFM_PATH)
+    category_df = load_csv(CATEGORY_PATH)
+    delivery_df = load_csv(DELIVERY_PATH)
+    seller_df = load_csv(SELLER_PATH)
+    insights_data = load_json(INSIGHTS_PATH)
+
+    render_kpi_cards(stats)
+    st.divider()
+
+    tab_overview, tab_sellers, tab_categories, tab_insights = st.tabs(
+        ["Segments & Delivery", "Seller Scorecard", "Category Trends", "AI Insights"]
+    )
+
+    with tab_overview:
+        left, right = st.columns(2)
+        with left:
+            render_rfm_chart(rfm_df)
+        with right:
+            render_delivery_chart(delivery_df, stats)
+
+    with tab_sellers:
+        render_seller_scorecard(seller_df)
+
+    with tab_categories:
+        render_category_charts(category_df)
+
+    with tab_insights:
+        render_insights_panel(insights_data)
+
+    st.caption(f"Analytics generated at: {stats.get('generated_at', 'unknown')}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.microsoft.com/package/2010/relationships/component/datamodel" Target="DataModel" />
-  <Relationship Id="rId2" Type="http://schemas.microsoft.com/power-bi/2018/report" Target="Report/Layout" />
-  <Relationship Id="rId3" Type="http://schemas.microsoft.com/power-bi/2018/report/settings" Target="Settings" />
-  <Relationship Id="rId4" Type="http://schemas.microsoft.com/power-bi/2018/report/version" Target="Version" />
-</Relationships>

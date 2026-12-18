@@ -1,9 +1,0 @@
-{
-  "autoRecovery": {
-    "enabled": false
-  },
-  "defaultDrillFilterOtherVisuals": true,
-  "isPersistentFiltersEnabled": false,
-  "useNewFilterPane": false,
-  "allowChangeFilterTypes": true
-}
