@@ -278,20 +278,37 @@ def render_seller_scorecard(seller_df: pd.DataFrame) -> None:
     )
 
 
+def _clean_insights_text(text: str) -> str:
+    """Strip any [⚠️ INSIGHTS UNAVAILABLE ...] fallback prefix from stored insights."""
+    stripped = text.lstrip()
+    if stripped.startswith("[⚠️ INSIGHTS UNAVAILABLE") or stripped.startswith("[\u26a0\ufe0f INSIGHTS UNAVAILABLE"):
+        parts = stripped.split("\n\n", 1)
+        return parts[1].strip() if len(parts) > 1 else ""
+    return stripped
+
+
 def render_insights_panel(insights_data: dict) -> None:
-    """Render read-only panel for outputs/insights.json."""
-    st.subheader("AI Executive Insights (Read-Only)")
-    status = insights_data.get("status", "unknown")
-    text = insights_data.get("insights", "No insights available.")
+    """Render AI Executive Insights with on-demand live generation."""
+    st.subheader("AI Executive Insights")
 
-    if status == "fresh":
-        st.success(f"Status: **{status.upper()}** — Loaded from `outputs/insights.json`")
-    elif status == "stale":
-        st.warning(f"Status: **{status.upper()}** — Showing last cached run from `outputs/insights.json`")
+    if st.button("Generate Live Insights", type="primary"):
+        with st.spinner("Generating live insights..."):
+            try:
+                from src.insights import run as run_live_insights
+
+                fresh = run_live_insights(allow_fallback=False)
+                load_json.clear()
+                insights_data = fresh
+                st.success("Live insights generated.")
+            except Exception as e:
+                st.error(f"Live insight generation failed: {e}")
+                return
+
+    text = _clean_insights_text(insights_data.get("insights", ""))
+    if text:
+        st.markdown(text)
     else:
-        st.error(f"Status: **{status.upper()}** — Cached or live insights unavailable in `outputs/insights.json`")
-
-    st.markdown(text)
+        st.info("No insights available yet. Click **Generate Live Insights** above.")
 
 
 def main() -> None:

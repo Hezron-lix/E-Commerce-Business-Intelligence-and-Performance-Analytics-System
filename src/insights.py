@@ -180,21 +180,28 @@ def _call_gemini(prompt: str, api_key: str, model: str) -> str:
 
 
 # ── 2.2 Fallback & Caching Logic ─────────────────────────────────────────────
-def get_insights(stats: dict, force_fail: bool = False) -> dict:
+def get_insights(stats: dict, force_fail: bool = False, allow_fallback: bool | None = None) -> dict:
     """
-    Exact implementation from 04_AI_LAYER_SPEC.md Section 2.2.
+    Exact implementation from 04_AI_LAYER_SPEC.md Section 2.2, with optional live-only mode.
 
     force_fail: used only by tests/test_fallback.py to simulate an API failure.
-    Never set True in production code paths.
+    allow_fallback: when False (or LIVE_ONLY=true), raises on API failure instead of
+                    returning [⚠️ INSIGHTS UNAVAILABLE ...] fallback text.
     """
+    if allow_fallback is None:
+        from src.config import LIVE_ONLY
+        allow_fallback = not LIVE_ONLY
+
     # Load existing cache (if any) BEFORE attempting the API call
     cached = None
-    if os.path.exists(CACHE_PATH):
+    if allow_fallback and os.path.exists(CACHE_PATH):
         with open(CACHE_PATH, "r", encoding="utf-8") as f:
             cached = json.load(f)
 
     # force_fail triggers the exception path for test coverage
     if force_fail:
+        if not allow_fallback:
+            raise RuntimeError("Simulated API failure in live-only mode.")
         # Fall through to the except branch below
         if cached:
             return {
@@ -229,6 +236,8 @@ def get_insights(stats: dict, force_fail: bool = False) -> dict:
 
     except Exception as e:
         _log(f"  LLM API failed: {e}")
+        if not allow_fallback:
+            raise
         if cached:
             return {
                 "status": "stale",
@@ -248,11 +257,11 @@ def get_insights(stats: dict, force_fail: bool = False) -> dict:
 
 
 # ── Public entry point ────────────────────────────────────────────────────────
-def run() -> dict:
+def run(allow_fallback: bool | None = None) -> dict:
     """
     Full insights pipeline:
       1. Load summary_stats.json
-      2. Call get_insights() (build prompt -> call LLM -> cache -> fallback)
+      2. Call get_insights() (build prompt -> call LLM -> cache -> optional fallback)
       3. Write outputs/insights.json
     """
     _log("=" * 60)
@@ -276,7 +285,7 @@ def run() -> dict:
         _log(f"[WARNING] Unusual Gemini model name configured: {LLM_MODEL}")
 
     # Generate or fetch insights
-    result = get_insights(stats)
+    result = get_insights(stats, allow_fallback=allow_fallback)
 
     # Write final output
     os.makedirs(OUTPUTS_DIR, exist_ok=True)

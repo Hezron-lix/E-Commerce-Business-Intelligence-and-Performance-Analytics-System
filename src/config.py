@@ -23,7 +23,8 @@ else:
     LLM_API_KEYS = []
 
 LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "gemini")   # "openai" or "gemini"
-LLM_MODEL    = os.environ.get("LLM_MODEL",    "gemini-1.5-flash")  # keep cheap — 1-2 calls per run
+LLM_MODEL    = os.environ.get("LLM_MODEL",    "gemini-3.5-flash-lite")  # keep fast & cheap — 1-2 calls per run
+LIVE_ONLY    = os.environ.get("LIVE_ONLY",    "false").strip().lower() in ("1", "true", "yes")
 
 _key_index = 0
 
