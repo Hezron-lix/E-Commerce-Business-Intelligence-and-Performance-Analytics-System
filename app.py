@@ -5,6 +5,7 @@ Reads precomputed analytics artifacts directly from outputs/.
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -20,6 +21,7 @@ CATEGORY_PATH = OUTPUTS_DIR / "analytics_output_category.csv"
 DELIVERY_PATH = OUTPUTS_DIR / "analytics_output_delivery.csv"
 SELLER_PATH = OUTPUTS_DIR / "analytics_output_seller.csv"
 INSIGHTS_PATH = OUTPUTS_DIR / "insights.json"
+INSIGHTS_CACHE_PATH = OUTPUTS_DIR / "insights_cache.json"
 
 TIER_ORDER = ["Top Performer", "Standard", "At Risk"]
 TIER_COLORS = {
@@ -29,7 +31,7 @@ TIER_COLORS = {
 }
 
 st.set_page_config(
-    page_title="E-Commerce BI & Performance Analytics",
+    page_title="MarketLens — E-Commerce BI & Performance Analytics",
     page_icon="📊",
     layout="wide",
 )
@@ -46,40 +48,87 @@ def load_csv(path: Path) -> pd.DataFrame:
     return pd.read_csv(path)
 
 
+def inject_styles() -> None:
+    """Apply subtle executive dark-mode spacing and card polish."""
+    st.markdown(
+        """
+        <style>
+        .block-container {
+            padding-top: 1.4rem;
+            padding-bottom: 1.5rem;
+        }
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            border-radius: 10px;
+            border-color: rgba(148, 163, 184, 0.22);
+            background-color: rgba(30, 41, 59, 0.28);
+        }
+        [data-testid="stMetricValue"] {
+            font-size: 1.6rem;
+            font-weight: 700;
+        }
+        div[role="radiogroup"] {
+            gap: 0.5rem;
+            padding-bottom: 0.25rem;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def render_kpi_cards(stats: dict) -> None:
     """Render Executive KPI cards from outputs/summary_stats.json."""
     st.subheader("Executive Summary")
-    c1, c2, c3, c4, c5 = st.columns(5)
+    cols = st.columns(5, gap="small")
 
-    c1.metric(
-        label="Total Revenue",
-        value=f"R$ {stats['total_revenue'] / 1e6:,.2f}M",
-        help=f"Exact: R$ {stats['total_revenue']:,.2f}",
-    )
-    c2.metric(
-        label="Delivered Orders",
-        value=f"{stats['total_orders']:,}",
-        delta=f"Top: {stats['top_category']} ({stats['top_category_pct']:.1f}%)",
-        delta_color="off",
-    )
-    c3.metric(
-        label="Avg Review Score",
-        value=f"{stats['avg_review_score']:.2f} / 5.0",
-        delta=f"On-Time: {stats['on_time_review_avg']:.2f} vs Late: {stats['late_review_avg']:.2f}",
-        delta_color="off",
-    )
-    c4.metric(
-        label="Late Delivery Rate",
-        value=f"{stats['late_delivery_pct']:.2f}%",
-        delta=f"p = {stats['ttest_p_value']:.4f} (Welch t-test)",
-        delta_color="inverse",
-    )
-    c5.metric(
-        label="At-Risk Customers",
-        value=f"{stats['at_risk_pct']:.1f}%",
-        delta=stats.get("seller_tier_distribution", ""),
-        delta_color="off",
-    )
+    cards = [
+        {
+            "label": "Total Revenue",
+            "value": f"R$ {stats['total_revenue'] / 1e6:,.2f}M",
+            "delta": "Cumulative Platform GMV",
+            "delta_color": "off",
+            "help": f"Exact: R$ {stats['total_revenue']:,.2f}",
+        },
+        {
+            "label": "Delivered Orders",
+            "value": f"{stats['total_orders']:,}",
+            "delta": f"Top: {stats['top_category']} ({stats['top_category_pct']:.1f}%)",
+            "delta_color": "off",
+            "help": None,
+        },
+        {
+            "label": "Avg Review Score",
+            "value": f"{stats['avg_review_score']:.2f} / 5.0",
+            "delta": f"On-Time: {stats['on_time_review_avg']:.2f} vs Late: {stats['late_review_avg']:.2f}",
+            "delta_color": "off",
+            "help": None,
+        },
+        {
+            "label": "Late Delivery Rate",
+            "value": f"{stats['late_delivery_pct']:.2f}%",
+            "delta": f"p = {stats['ttest_p_value']:.4f} (Welch t-test)",
+            "delta_color": "inverse",
+            "help": None,
+        },
+        {
+            "label": "At-Risk Customers",
+            "value": f"{stats['at_risk_pct']:.1f}%",
+            "delta": stats.get("seller_tier_distribution", ""),
+            "delta_color": "off",
+            "help": None,
+        },
+    ]
+
+    for col, card in zip(cols, cards):
+        with col:
+            with st.container(border=True):
+                st.metric(
+                    label=card["label"],
+                    value=card["value"],
+                    delta=card["delta"],
+                    delta_color=card["delta_color"],
+                    help=card["help"],
+                )
 
 
 def render_rfm_chart(rfm_df: pd.DataFrame) -> None:
@@ -287,8 +336,51 @@ def _clean_insights_text(text: str) -> str:
     return stripped
 
 
+def _parse_insights(text: str) -> list[dict[str, str]]:
+    """Parse Observation / Insight / Recommendation blocks into structured findings."""
+    findings: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    last_key: str | None = None
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        matched = False
+        for prefix, field in (
+            ("Observation:", "observation"),
+            ("Insight:", "insight"),
+            ("Recommendation:", "recommendation"),
+        ):
+            if line.startswith(prefix):
+                if field == "observation" and current:
+                    findings.append(current)
+                    current = {}
+                current[field] = line[len(prefix):].strip()
+                last_key = field
+                matched = True
+                break
+
+        if not matched and last_key and current:
+            current[last_key] = f"{current[last_key]} {line}".strip()
+
+    if current:
+        findings.append(current)
+    return findings
+
+
+def _format_timestamp(ts: str) -> str:
+    """Format an ISO timestamp into a human-readable date/time string."""
+    try:
+        dt = datetime.fromisoformat(ts)
+        return f"{dt.strftime('%b')} {dt.day}, {dt.year} at {dt.strftime('%I:%M %p').lstrip('0')}"
+    except (ValueError, TypeError):
+        return ts or "unknown"
+
+
 def render_insights_panel(insights_data: dict) -> None:
-    """Render AI Executive Insights with on-demand live generation."""
+    """Render AI Executive Insights as structured cards with on-demand live generation."""
     st.subheader("AI Executive Insights")
 
     if st.button("Generate Live Insights", type="primary"):
@@ -305,15 +397,32 @@ def render_insights_panel(insights_data: dict) -> None:
                 return
 
     text = _clean_insights_text(insights_data.get("insights", ""))
-    if text:
-        st.markdown(text)
-    else:
+    if not text:
         st.info("No insights available yet. Click **Generate Live Insights** above.")
+        return
+
+    findings = _parse_insights(text)
+    if not findings:
+        with st.container(border=True):
+            st.markdown(text)
+        return
+
+    for idx, finding in enumerate(findings, start=1):
+        with st.container(border=True):
+            st.markdown(f"**Finding {idx}**")
+            if finding.get("observation"):
+                st.markdown(f"- **Key Finding:** {finding['observation']}")
+            if finding.get("insight"):
+                st.markdown(f"- **Why It Matters:** {finding['insight']}")
+            if finding.get("recommendation"):
+                st.markdown(f"- **Recommended Action:** {finding['recommendation']}")
 
 
 def main() -> None:
-    st.title("E-Commerce BI & Performance Analytics System")
-    st.caption("Olist Marketplace Operational Intelligence • Backed by `outputs/` analytical artifacts")
+    inject_styles()
+    st.title("MarketLens")
+    st.caption("E-Commerce BI & Performance Analytics")
+    st.divider()
 
     required = [STATS_PATH, RFM_PATH, CATEGORY_PATH, DELIVERY_PATH, SELLER_PATH, INSIGHTS_PATH]
     missing = [str(p.relative_to(ROOT_DIR)) for p in required if not p.exists()]
@@ -331,27 +440,37 @@ def main() -> None:
     render_kpi_cards(stats)
     st.divider()
 
-    tab_overview, tab_sellers, tab_categories, tab_insights = st.tabs(
-        ["Segments & Delivery", "Seller Scorecard", "Category Trends", "AI Insights"]
+    tab_options = ["Segments & Delivery", "Seller Scorecard", "Category Trends", "AI Insights"]
+    if "active_tab" not in st.session_state:
+        st.session_state["active_tab"] = tab_options[0]
+
+    active_tab = st.radio(
+        "Dashboard View",
+        options=tab_options,
+        horizontal=True,
+        key="active_tab",
+        label_visibility="collapsed",
     )
 
-    with tab_overview:
+    if active_tab == "Segments & Delivery":
         left, right = st.columns(2)
         with left:
             render_rfm_chart(rfm_df)
         with right:
             render_delivery_chart(delivery_df, stats)
-
-    with tab_sellers:
+    elif active_tab == "Seller Scorecard":
         render_seller_scorecard(seller_df)
-
-    with tab_categories:
+    elif active_tab == "Category Trends":
         render_category_charts(category_df)
-
-    with tab_insights:
+    elif active_tab == "AI Insights":
         render_insights_panel(insights_data)
 
-    st.caption(f"Analytics generated at: {stats.get('generated_at', 'unknown')}")
+    footer_parts = [f"Analytics: {_format_timestamp(stats.get('generated_at', ''))}"]
+    if INSIGHTS_CACHE_PATH.exists():
+        cache_ts = load_json(INSIGHTS_CACHE_PATH).get("timestamp", "")
+        if cache_ts:
+            footer_parts.append(f"AI Insights: {_format_timestamp(cache_ts)}")
+    st.caption(" • ".join(footer_parts))
 
 
 if __name__ == "__main__":

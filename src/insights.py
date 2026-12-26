@@ -117,7 +117,9 @@ def call_llm_api(prompt: str) -> str:
                 continue
             raise e
 
-    raise last_error
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("LLM API call failed after retries.")
 
 
 def _call_openai(prompt: str, api_key: str, model: str) -> str:
